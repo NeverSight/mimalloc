@@ -138,6 +138,15 @@ int _mi_prim_alloc_huge_os_pages(void* hint_addr, size_t size, int numa_node, bo
   return ENOSYS;
 }
 
+bool _mi_prim_has_transparent_huge_pages(void) {
+  return false;
+}
+
+int _mi_prim_use_small_pages(void* addr, size_t size) {
+  MI_UNUSED(addr); MI_UNUSED(size);
+  return 0;
+}
+
 size_t _mi_prim_numa_node(void) {
   return 0;
 }
@@ -191,6 +200,11 @@ int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   MI_UNUSED(result);
   MI_UNUSED(result_size);
   return 0; // not found
+}
+
+bool _mi_prim_env_has_prefix(const char* prefix) {
+  MI_UNUSED(prefix);
+  return false;
 }
 
 

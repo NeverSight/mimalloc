@@ -95,12 +95,19 @@ int _mi_getenv(const char* name, char* result, size_t result_size) {
   MI_UNUSED(result_size);
   return ENOENT;
 }
+bool _mi_env_has_prefix(const char* prefix) {
+  MI_UNUSED(prefix);
+  return false;
+}
 #else
 int _mi_getenv(const char* name, char* result, size_t result_size) {
   if (name==NULL || result == NULL || result_size < 64) return ENOENT;
   // change the result of _mi_prim_getenv to an errno result
   const int res = _mi_prim_getenv(name,result,result_size);
   return (res > 0 ? 0 : (res == 0 ? ENOENT : EAGAIN));
+}
+bool _mi_env_has_prefix(const char* prefix) {
+  return _mi_prim_env_has_prefix(prefix);
 }
 #endif
 

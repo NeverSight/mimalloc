@@ -351,7 +351,9 @@ Advanced options:
    only enable this on overcommit systems (e.g. Linux). Set this to 1 to enable explicitly on other systems
    as well (like Windows or macOS) which may improve performance (as the whole arena is committed at once).
    Note that eager commit only increases the commit but not the actual the peak resident set
-   (rss) so it is generally ok to enable this.
+   (rss) so it is generally ok to enable this. Set this to 3 to enable it on overcommit systems but without
+   transparent huge pages in the arenas: these can make a short run slower, as a first access clears 2MiB,
+   and a run of many threads use more memory.
 - `MIMALLOC_PURGE_DELAY=N`: the delay in `N` milli-seconds (by default `1000` in v3) after which mimalloc will purge
    OS pages that are not in use. This signals to the OS that the underlying physical memory can be reused which
    can reduce memory fragmentation especially in long running (server) programs. Setting `N` to `0` purges immediately when

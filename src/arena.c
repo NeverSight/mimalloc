@@ -335,7 +335,7 @@ static mi_decl_noinline void* mi_arena_try_alloc_at(
 }
 
 
-static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool commit, bool allow_large, bool exclusive, mi_arena_id_t* arena_id);
+static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool commit, bool allow_large, bool small_pages, bool exclusive, mi_arena_id_t* arena_id);
 
 // try to reserve a fresh arena space
 static bool mi_arena_reserve(mi_subproc_t* subproc, size_t req_size, bool allow_large, mi_arena_id_t* arena_id)
@@ -383,15 +383,20 @@ static bool mi_arena_reserve(mi_subproc_t* subproc, size_t req_size, bool allow_
   // commit eagerly?
   bool arena_commit = false;
   const bool overcommit = _mi_os_has_overcommit();
-  if (mi_option_get(mi_option_arena_eager_commit) == 2) { arena_commit = overcommit || mi_option_is_enabled(mi_option_allow_large_os_pages); }
-  else if (mi_option_get(mi_option_arena_eager_commit) == 1) { arena_commit = true; }
+  const long eager_commit = mi_option_get(mi_option_arena_eager_commit);
+  if (eager_commit == 2 || eager_commit == 3) { arena_commit = overcommit || mi_option_is_enabled(mi_option_allow_large_os_pages); }
+  else if (eager_commit == 1) { arena_commit = true; }
+  // The whole arena is accessible then, and transparent huge pages would back it with 2 MiB at each first access.
+  // Without those (3) memory is used page by page as if committed on demand, but with no system call for each slice.
+  const bool small_pages = (eager_commit == 3 && arena_commit && !mi_option_is_enabled(mi_option_allow_large_os_pages));
+  if (small_pages) { allow_large = false; }
 
   // on an OS with overcommit (Linux) we don't count the commit yet as it is on-demand. Once a slice
   // is actually allocated for the first time it will be counted.
   const bool adjust = (overcommit && arena_commit);
   if (adjust) { mi_subproc_stat_adjust_decrease( subproc, committed, arena_reserve); }
   // and try to reserve the arena
-  int err = mi_reserve_os_memory_ex2(subproc, arena_reserve, arena_commit, allow_large, false /* exclusive? */, arena_id);
+  int err = mi_reserve_os_memory_ex2(subproc, arena_reserve, arena_commit, allow_large, small_pages, false /* exclusive? */, arena_id);
   if (err != 0) {
     if (adjust) { mi_subproc_stat_adjust_increase( subproc, committed, arena_reserve); } // roll back
     // failed to allocate: try a smaller size arena as fallback?
@@ -399,7 +404,7 @@ static bool mi_arena_reserve(mi_subproc_t* subproc, size_t req_size, bool allow_
     if (arena_reserve > small_arena_reserve && small_arena_reserve > req_size) {
       // try again
       if (adjust) { mi_subproc_stat_adjust_decrease(subproc, committed, small_arena_reserve); }
-      err = mi_reserve_os_memory_ex2(subproc, small_arena_reserve, arena_commit, allow_large, false /* exclusive? */, arena_id);
+      err = mi_reserve_os_memory_ex2(subproc, small_arena_reserve, arena_commit, allow_large, small_pages, false /* exclusive? */, arena_id);
       if (err != 0 && adjust) { mi_subproc_stat_adjust_increase( subproc, committed, small_arena_reserve); } // roll back
     }
   }
@@ -1907,7 +1912,7 @@ bool mi_manage_memory(void* start, size_t size, bool is_committed, bool is_pinne
 
 
 // Reserve a range of regular OS memory
-static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool commit, bool allow_large, bool exclusive, mi_arena_id_t* arena_id) {
+static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool commit, bool allow_large, bool small_pages, bool exclusive, mi_arena_id_t* arena_id) {
   if (arena_id != NULL) *arena_id = _mi_arena_id_none();
   if (size <= MI_MAX_ALLOC_SIZE) {
     size = _mi_align_up(size, MI_ARENA_SLICE_SIZE); // at least one slice
@@ -1919,6 +1924,7 @@ static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool com
   mi_memid_t memid;
   void* start = _mi_os_alloc_aligned(subproc, size, MI_ARENA_ALIGNMENT, commit, allow_large, &memid);
   if (start == NULL) return ENOMEM;  
+  if (small_pages) { _mi_os_use_small_pages(start, size); }
   if (!mi_manage_os_memory_ex2(subproc, start, size, -1 /* numa node */, exclusive, memid, NULL, NULL, arena_id)) {
     _mi_os_free_ex(subproc, start, size, commit, memid);
     _mi_verbose_message("failed to reserve %zu KiB memory\n", _mi_divide_up(size, 1024));
@@ -1932,7 +1938,7 @@ static int mi_reserve_os_memory_ex2(mi_subproc_t* subproc, size_t size, bool com
 
 // Reserve a range of regular OS memory
 int mi_reserve_os_memory_ex(size_t size, bool commit, bool allow_large, bool exclusive, mi_arena_id_t* arena_id) mi_attr_noexcept {
-  return mi_reserve_os_memory_ex2(_mi_subproc(), size, commit, allow_large, exclusive, arena_id);
+  return mi_reserve_os_memory_ex2(_mi_subproc(), size, commit, allow_large, false /* small pages? */, exclusive, arena_id);
 }
 
 // Manage a range of regular OS memory

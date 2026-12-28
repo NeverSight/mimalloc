@@ -128,7 +128,7 @@ static mi_option_desc_t mi_options[_mi_option_last] =
   // some of the following options are experimental and not all combinations are allowed.
   { 1, MI_OPTION_UNINIT, MI_OPTION(deprecated_eager_commit) },
   { MI_DEFAULT_ARENA_EAGER_COMMIT,
-       MI_OPTION_UNINIT, MI_OPTION_LEGACY(arena_eager_commit,eager_region_commit) }, // eager commit arena's? 2 is used to enable this only on an OS that has overcommit (i.e. linux)
+       MI_OPTION_UNINIT, MI_OPTION_LEGACY(arena_eager_commit,eager_region_commit) }, // eager commit arena's? 2 is used to enable this only on an OS that has overcommit (i.e. linux), and 3 as well but with small pages only
   { 1, MI_OPTION_UNINIT, MI_OPTION_LEGACY(purge_decommits,reset_decommits) },        // purge decommits memory (instead of reset) (note: on linux this uses MADV_DONTNEED for decommit)
   { MI_DEFAULT_ALLOW_LARGE_OS_PAGES,
        MI_OPTION_UNINIT, MI_OPTION_LEGACY(allow_large_os_pages,large_os_pages) },    // use large OS pages, use only with eager commit to prevent fragmentation of VMA's
@@ -193,6 +193,13 @@ static bool mi_option_has_size_in_kib(mi_option_t option) {
 
 void _mi_options_init(void) {
   // called on process load
+  // If the environment names no option at all, which one pass over it tells, then all
+  // keep their defaults; otherwise each option searches the environment for its own names.
+  if (!_mi_env_has_prefix("mimalloc_")) {
+    for(int i = 0; i < _mi_option_last; i++ ) {
+      if (mi_options[i].init == MI_OPTION_UNINIT) { mi_options[i].init = MI_OPTION_DEFAULTED; }
+    }
+  }
   for(int i = 0; i < _mi_option_last; i++ ) {
     mi_option_t option = (mi_option_t)i;
     long l = mi_option_get(option); MI_UNUSED(l); // initialize

@@ -133,6 +133,7 @@ size_t        _mi_strnlen(const char* s, size_t max_len);
 char*         _mi_strnstr(char* s, size_t max_len, const char* pat);
 bool          _mi_streq(const char* s, const char* t);
 int           _mi_getenv(const char* name, char* result, size_t result_size);
+bool          _mi_env_has_prefix(const char* prefix);
 void          _mi_detect_cpu_features(void);
 
 // "options.c"
@@ -207,6 +208,7 @@ size_t        _mi_os_good_alloc_size(size_t size);
 bool          _mi_os_has_overcommit(void);
 bool          _mi_os_has_virtual_reserve(void);
 bool          _mi_os_canuse_thp(void);
+void          _mi_os_use_small_pages(void* addr, size_t size);
 size_t        _mi_os_virtual_address_bits(void);
 size_t        _mi_os_minimal_purge_size(void);
 

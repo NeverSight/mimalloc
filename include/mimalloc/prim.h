@@ -31,7 +31,6 @@ typedef struct mi_os_mem_config_s {
   bool    has_overcommit;         // can we reserve more memory than can be actually committed?
   bool    has_partial_free;       // can allocated blocks be freed partially? (true for mmap, false for VirtualAlloc)
   bool    has_virtual_reserve;    // supports virtual address space reservation? (if true we can reserve virtual address space without using commit or physical memory)
-  bool    has_transparent_huge_pages;  // true if transparent huge pages are enabled (on Linux)
 } mi_os_mem_config_t;
 
 // Initialize
@@ -79,6 +78,12 @@ int _mi_prim_protect(void* addr, size_t size, bool protect);
 //      numa_node is either negative (don't care), or a numa node number.
 int _mi_prim_alloc_huge_os_pages(void* hint_addr, size_t size, int numa_node, bool* is_zero, void** addr);
 
+// Are transparent huge pages enabled? (on Linux)
+bool _mi_prim_has_transparent_huge_pages(void);
+
+// Advise the OS to back an address range with small pages only. Returns error code or 0 on success.
+int _mi_prim_use_small_pages(void* addr, size_t size);
+
 // Return the current NUMA node
 size_t _mi_prim_numa_node(void);
 
@@ -111,6 +116,10 @@ void _mi_prim_out_stderr( const char* msg );
 // Return 1 for success, 0 if not found,
 // and -1 on error (for example, if `getenv` cannot be called yet during preloading).
 int _mi_prim_getenv(const char* name, char* result, size_t result_size);
+
+// Does the name of any environment variable start with `prefix`, in upper or lower case? (only for options)
+// Must return true if this cannot be told, and may always do so.
+bool _mi_prim_env_has_prefix(const char* prefix);
 
 
 // Fill a buffer with strong randomness; return `false` on error or if

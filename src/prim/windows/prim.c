@@ -501,6 +501,15 @@ int _mi_prim_alloc_huge_os_pages(void* hint_addr, size_t size, int numa_node, bo
 // Numa nodes
 //---------------------------------------------
 
+bool _mi_prim_has_transparent_huge_pages(void) {
+  return false;
+}
+
+int _mi_prim_use_small_pages(void* addr, size_t size) {
+  MI_UNUSED(addr); MI_UNUSED(size);
+  return 0;
+}
+
 size_t _mi_prim_numa_node(void) {
   USHORT numa_node = 0;
   if (pGetCurrentProcessorNumberEx != NULL && pGetNumaProcessorNodeEx != NULL) {
@@ -685,6 +694,11 @@ int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   result[0] = 0;
   const size_t len = GetEnvironmentVariableA(name, result, (DWORD)result_size);
   return (len < result_size ? (len > 0 ? 1 /* success */ : 0 /* not found */) : -1 /* error */);
+}
+
+bool _mi_prim_env_has_prefix(const char* prefix) {
+  MI_UNUSED(prefix);
+  return true;
 }
 
 
