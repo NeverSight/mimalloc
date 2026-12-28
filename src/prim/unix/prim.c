@@ -152,9 +152,10 @@ static bool unix_detect_overcommit(void) {
   return os_overcommit;
 }
 
-static bool unix_detect_thp(void) {
+bool _mi_prim_has_transparent_huge_pages(void) {
   bool thp_enabled = false;
   #if defined(__linux__)
+  if (!mi_option_is_enabled(mi_option_allow_thp)) return false;  // disabled for this process (see `_mi_prim_mem_init`)
   int fd = mi_prim_open("/sys/kernel/mm/transparent_hugepage/enabled", O_RDONLY);
   if (fd >= 0) {
     char buf[64];
@@ -259,14 +260,12 @@ void _mi_prim_mem_init( mi_os_mem_config_t* config )
   config->has_overcommit = unix_detect_overcommit();
   config->has_partial_free = true;    // mmap can free in parts
   config->has_virtual_reserve = true; // todo: check if this true for NetBSD?  (for anonymous mmap with PROT_NONE)
-  config->has_transparent_huge_pages = unix_detect_thp();
   config->virtual_address_bits = unix_detect_virtual_address_bits();
 
   // disable transparent huge pages for this process?
   #if (defined(__linux__) || defined(__ANDROID__)) && defined(PR_GET_THP_DISABLE)
   if (!mi_option_is_enabled(mi_option_allow_thp)) // disable THP if requested through an option
   {
-    config->has_transparent_huge_pages = false;
     if (prctl(PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0) {   // -1 on error, 1 if already disabled
       // Most likely since distros often come with always/madvise settings.
       // Disabling only for mimalloc process rather than touching system wide settings
@@ -535,6 +534,16 @@ int _mi_prim_commit(void* start, size_t size, bool* is_zero) {
   return err;
 }
 
+int _mi_prim_use_small_pages(void* start, size_t size) {
+  #if defined(__linux__) && defined(MADV_NOHUGEPAGE)
+  const int err = unix_madvise(start, size, MADV_NOHUGEPAGE);
+  return (err == EINVAL ? 0 : err);   // a kernel that has no huge pages does not know the advice
+  #else
+  MI_UNUSED(start); MI_UNUSED(size);
+  return 0;
+  #endif
+}
+
 int _mi_prim_reuse(void* start, size_t size) {
   MI_UNUSED(start); MI_UNUSED(size);
   #if defined(__APPLE__) && defined(MADV_FREE_REUSE)
@@ -676,7 +685,26 @@ size_t _mi_prim_numa_node(void) {
   #endif
 }
 
+// The number of nodes up to the last one that this thread may allocate memory on, or 0 if the
+// kernel does not tell (it can be configured without NUMA, and a sandbox may not allow the call).
+static size_t unix_numa_node_count_allowed(void) {
+  #if defined(MI_HAS_SYSCALL_H) && defined(SYS_get_mempolicy)
+  #define MI_NUMA_MASK_WORDS  (1024 / MI_SIZE_BITS)  // at most 1024 nodes; the call fails if there can be more
+  const int memory_nodes_allowed = (1<<2);           // MPOL_F_MEMS_ALLOWED in <linux/mempolicy.h>
+  size_t mask[MI_NUMA_MASK_WORDS];
+  _mi_memzero(mask, sizeof(mask));
+  if (syscall(SYS_get_mempolicy, NULL, mask, (unsigned long)(MI_NUMA_MASK_WORDS * MI_SIZE_BITS), NULL, memory_nodes_allowed) == 0) {
+    for (size_t i = MI_NUMA_MASK_WORDS; i > 0; i--) {
+      if (mask[i-1] != 0) { return (i*MI_SIZE_BITS - mi_clz(mask[i-1])); }
+    }
+  }
+  #endif
+  return 0;
+}
+
 size_t _mi_prim_numa_node_count(void) {
+  const size_t allowed = unix_numa_node_count_allowed();
+  if (allowed > 0) return allowed;
   char buf[128];
   unsigned last_found = 0;
   for(unsigned node = 1; node < 256; node++) {
@@ -904,6 +932,15 @@ int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   }
   return 0; // not found
 }
+bool _mi_prim_env_has_prefix(const char* prefix) {
+  const size_t len = _mi_strlen(prefix);
+  char** env = mi_get_environ();
+  if (env == NULL) return true;  // it may not be there yet
+  for (int i = 0; i < 10000 && env[i] != NULL; i++) {  // as many entries as in `_mi_prim_getenv`
+    if (_mi_strnicmp(prefix, env[i], len) == 0) return true;
+  }
+  return false;
+}
 #else
 // fallback: use standard C `getenv` but this cannot be used while initializing the C runtime
 int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
@@ -923,6 +960,10 @@ int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   if (s == NULL || _mi_strnlen(s,result_size) >= result_size) return 0; // not found
   if (!_mi_strlcpy(result, s, result_size)) return -1;
   return 1;  // success
+}
+bool _mi_prim_env_has_prefix(const char* prefix) {
+  MI_UNUSED(prefix);
+  return true;
 }
 #endif  // !MI_USE_ENVIRON
 

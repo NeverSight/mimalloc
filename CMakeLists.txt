@@ -1178,6 +1178,23 @@ if (MI_BUILD_TESTS)
     add_test(NAME test-stress-static COMMAND ${CMAKE_COMMAND} -E env MIMALLOC_VERBOSE=1 MIMALLOC_SHOW_STATS=1 $<TARGET_FILE:mimalloc-test-stress-static>)
   endif()
 
+  # NeverSight: arenas of small pages, committed as a whole where the OS
+  # overcommits (otherwise there is nothing to see).
+  set(mi_overcommit "2")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND EXISTS "/proc/sys/vm/overcommit_memory")
+    file(STRINGS "/proc/sys/vm/overcommit_memory" mi_overcommit)
+  endif()
+  if(NOT mi_overcommit STREQUAL "2" AND MI_BUILD_STATIC AND NOT MI_DEBUG_TSAN)
+    add_executable(mimalloc-test-linux-arena test/test-linux-arena.c)
+    target_compile_definitions(mimalloc-test-linux-arena PRIVATE ${mi_defines})
+    target_compile_options(mimalloc-test-linux-arena PRIVATE ${mi_cflags})
+    target_include_directories(mimalloc-test-linux-arena PRIVATE include)
+    target_link_libraries(mimalloc-test-linux-arena PRIVATE mimalloc-static ${mi_libraries})
+    foreach(mi_name MIMALLOC_ARENA_EAGER_COMMIT Mimalloc_Arena_Eager_Commit)
+      add_test(NAME test-linux-arena-${mi_name} COMMAND ${CMAKE_COMMAND} -E env ${mi_name}=3 $<TARGET_FILE:mimalloc-test-linux-arena>)
+    endforeach()
+  endif()
+
   # NeverSight: the macOS zone and interposition paths must share the system
   # minimum allocation contract, including fresh threads and libffi closures.
   if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND MI_OVERRIDE AND MI_BUILD_OBJECT AND NOT MI_DEBUG_TSAN AND NOT MI_DEBUG_UBSAN)

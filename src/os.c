@@ -29,8 +29,7 @@ static mi_os_mem_config_t mi_os_mem_config = {
   MI_MAX_VABITS, // in `bits.h`
   true,     // has overcommit?  (if true we use MAP_NORESERVE on mmap systems)
   false,    // can we partially free allocated blocks? (on mmap systems we can free anywhere in a mapped range, but on Windows we must free the entire span)
-  true,     // has virtual reserve? (if true we can reserve virtual address space without using commit or physical memory)
-  false     // has transparent huge pages? (if true we purge in (aligned) large page size chunks only to not fragment such pages)
+  true      // has virtual reserve? (if true we can reserve virtual address space without using commit or physical memory)
 };
 
 bool _mi_os_has_overcommit(void) {
@@ -41,8 +40,20 @@ bool _mi_os_has_virtual_reserve(void) {
   return mi_os_mem_config.has_virtual_reserve;
 }
 
+// Are transparent huge pages enabled? (if true we purge in (aligned) large page size chunks only to not fragment such pages)
+// Linux tells it in a file, which a process that asks for no large pages and purges nothing need not read.
 bool _mi_os_canuse_thp(void) {
-  return mi_os_mem_config.has_transparent_huge_pages;
+  static bool has_transparent_huge_pages; // = false
+  mi_atomic_do_once {
+    has_transparent_huge_pages = _mi_prim_has_transparent_huge_pages();
+  }
+  return has_transparent_huge_pages;
+}
+
+// Back a fresh address range with small pages only, also where the OS would use huge pages by itself.
+void _mi_os_use_small_pages(void* addr, size_t size) {
+  const int err = _mi_prim_use_small_pages(addr, size);
+  if (err != 0) { _mi_trace_message("unable to disallow huge pages (error: %d (0x%x), address: %p, size: 0x%zx bytes)\n", err, err, addr, size); }
 }
 
 // OS (small) page size
@@ -62,7 +73,7 @@ size_t _mi_os_minimal_purge_size(void) {
     // set by user
     return _mi_align_up(minsize, _mi_os_page_size());
   }
-  else if (mi_os_mem_config.has_transparent_huge_pages && mi_option_get(mi_option_allow_thp) == 2) {
+  else if (mi_option_get(mi_option_allow_thp) == 2 && _mi_os_canuse_thp()) {
     // don't break up THP pages; 
     // we don't do this by default as that can lead to increased memory usage (see issue #1282).
     // on the other hand, breaking up THP pages can lead to performance degradation and perhaps 
